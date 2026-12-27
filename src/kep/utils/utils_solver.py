@@ -59,7 +59,7 @@ def create_global_compatibility_coefs(run, cycles, chains, comp_pairs, character
             val = 0
             for i in c:
                 # Count pair if it matches current compatibility score
-                if comp_pairs[i] == comp:
+                if (comp_pairs[i] == comp) and (characterization[i][COL_PAIR_DESCRIPTION] != 'altruist'):
                     val += 1
             tmpall.append(val)
 
@@ -67,7 +67,7 @@ def create_global_compatibility_coefs(run, cycles, chains, comp_pairs, character
         for s in chains:
             val = 0
             for i in s:
-                if comp_pairs[i] == comp:
+                if (comp_pairs[i] == comp) and (characterization[i][COL_PAIR_DESCRIPTION] != 'altruist'):
                     val += 1
             tmpall.append(val)
 

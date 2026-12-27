@@ -41,9 +41,8 @@ def simulation_env(tmp_path):
     ]
 
     csv_data = [
-        # Matchable pairs (0 and 1). Pair 1 leaves at day 200 and pair 0 arrives at day 500
-        # but since we are in a static model, they can match.
-        ["0", "0", "A", "30", "0", "A", "0.0", "-1", "30", "500", "1000", "pair", "1"],
+        # Matchable pairs (0 and 1). Both are in the pool between days 100 and 200.
+        ["0", "0", "A", "30", "0", "A", "0.0", "-1", "30", "100", "1000", "pair", "1"],
         ["1", "1", "B", "30", "1", "B", "0.0", "-1", "30", "0", "200", "pair", "1"],
         # Unmatch pair 2
         ["2", "2", "O", "30", "2", "O", "0.0", "-1", "30", "0", "850", "pair", "3"],
@@ -82,7 +81,7 @@ def test_simulator_static_execution(simulation_env):
     instance_number = 1
     simulation_name = "TestStatic"
 
-    # Executar Simulator Static com Mock Solver
+    # Run the static simulator with a mock solver
     simulator_static(
         simulyears,
         str(simulation_env["char_path"]),
@@ -126,7 +125,7 @@ def test_simulator_static_execution(simulation_env):
         assert hist_data[1] == "MATCHED", "Pair 1 should be MATCHED."
         assert hist_data[2] == "COMPATIBLE_LEFT", "Pair 2 should be COMPATIBLE_LEFT."
         assert hist_data[3] == "IMMUNO", "Pair 3 should be IMMUNO."
-        assert hist_data[4] == "UNMATCHED_END", "Pair 4 should be UNMATCHED since it did not accept immunosuppression."
+        assert hist_data[4] == "HALF_COMPATIBLE_LEFT", "Pair 4 should be HALF_COMPATIBLE_LEFT since it did not accept immunosuppression."
 
     # Results File
     assert os.path.exists(simulation_env["results_file"]), "Results file should be created."
@@ -221,3 +220,56 @@ def test_solver_error_handling(simulation_env, capsys):
         # instance_number is 100, len(cycles) is 0
         expected_error = "100 0"
         assert content == expected_error
+
+def run_static(simulation_env, rows, arcs, solver):
+    """Helper: writes the given pool and arcs, and runs the static simulator for 1 year (360 days)."""
+    header = open(simulation_env["char_path"]).readline()
+    simulation_env["char_path"].write_text(header + "\n".join(rows) + "\n")
+    simulation_env["graph_path"].write_text(
+        f"{len(rows)}, {len(arcs)}\n" + "".join(f"{i}, {j}, 1\n" for i, j in arcs)
+    )
+    simulator_static(
+        1, str(simulation_env["char_path"]), str(simulation_env["graph_path"]), 3, 3, solver,
+        str(simulation_env["results_file"]), str(simulation_env["matched_file"]),
+        str(simulation_env["history_file"]), str(simulation_env["error_file"]), 1, "TestStatic"
+    )
+
+def test_results_columns_order(simulation_env):
+    """
+    The order must follow the header written by run_kep.py:
+    ..., Immuno (13), Timeouts (14), Compatible_Left (15), Half_Compatible_Left (16), ...
+    """
+    rows = [
+        "0,0,O,30,0,O,0.0,-1,30,0,200,pair,3",  # Compatible, unmatched
+        "1,1,O,30,1,O,0.0,-1,30,0,200,pair,3",  # Compatible, unmatched
+        "2,2,A,30,2,O,0.0,-1,30,0,200,pair,2",  # Half-compatible that never accepts
+    ]
+    run_static(simulation_env, rows, [], lambda *args: ([0, 0, 0, 0, 0, 0], []))
+
+    content = simulation_env["results_file"].read_text().strip().split(", ")
+
+    assert content[13] == "0", "Immuno should be 0."
+    assert content[15] == "2", "Compatible_Left should be 2."
+    assert content[16] == "1", "Half_Compatible_Left should be 1."
+
+def test_arcs_require_temporal_overlap(simulation_env):
+    """
+    Only arcs between pairs that coexist in the pool reach the solver.
+    """
+    rows = [
+        "0,0,A,30,0,A,0.0,-1,30,0,100,pair,1",
+        "1,1,A,30,1,A,0.0,-1,30,50,200,pair,1",     # Overlaps with 0
+        "2,2,A,30,2,A,0.0,-1,30,150,300,pair,1",    # Overlaps with 1 but not with 0
+        "3,3,A,30,3,A,0.0,-1,30,500,900,pair,1",    # Arrives after the horizon (day 360)
+    ]
+    received = {}
+
+    def capture_solver(itG, data, max_cycle, max_chain, state):
+        received["nv"] = itG.nv
+        received["adjList"] = itG.adjList
+        return [0, 0, 0, 0, 0, 0], []
+
+    run_static(simulation_env, rows, [(0, 1), (1, 0), (0, 2), (2, 0), (1, 2), (2, 3)], capture_solver)
+
+    assert received["nv"] == 3, "Pair 3 arrives after the horizon and should be excluded."
+    assert received["adjList"] == [[1], [0, 2], []], "Arcs between 0 and 2 should be removed."

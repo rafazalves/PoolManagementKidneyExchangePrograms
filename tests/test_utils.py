@@ -40,19 +40,18 @@ def test_read_char_types(pool_file):
     assert not p1[COL_PATIENT_ACCEPT_IMSUP], "String '0' should be converted to False."
     assert p1[COL_PAIR_ARRIVAL] == 10.5, "Arrival should support floats."
 
-def test_read_malformed_csv(tmp_path, capsys):
+def test_read_csv_with_empty_rows(tmp_path, capsys):
     """
-    Covers lines 15 (empty rows) and 18-19 (short rows).
+    Empty rows are skipped with a warning.
     """
     d = tmp_path / "data"
     d.mkdir()
-    f = d / "malformed_pool.csv"
+    f = d / "pool_with_empty_rows.csv"
 
     # Create CSV content:
     # 1. Header
     # 2. Empty row
-    # 3. Short row (len < 13)
-    # 4. Valid row (to ensure function finishes successfully)
+    # 3. Valid row (to ensure function finishes successfully)
 
     valid_row = "0,0,O,30,0,A,0.1,1,30,0.0,100.0,pair,3"
 
@@ -60,7 +59,6 @@ def test_read_malformed_csv(tmp_path, capsys):
         "header,line\n"          # Header
         "\n"                     # Empty row (Line 15)
         " , , \n"                # Whitespace row (Line 15)
-        "0,1,2\n"                # Short row (Line 18-19)
         f"{valid_row}\n"         # Valid row
     )
 
@@ -75,7 +73,23 @@ def test_read_malformed_csv(tmp_path, capsys):
     # Verify warnings were printed
     captured = capsys.readouterr()
     assert "Warning: Skipping empty row" in captured.out
-    assert "Warning: Skipping malformed row" in captured.out
+
+def test_read_malformed_row_raises_error(tmp_path):
+    """A row with missing columns must stop the execution."""
+    f = tmp_path / "pool.csv"
+    f.write_text("header\n0,1,2\n")
+
+    with pytest.raises(ValueError, match="Malformed row"):
+        read_characterization(str(f))
+
+def test_read_non_sequential_ids_raises_error(tmp_path):
+    """Pairs are accessed by position, so a missing ID must stop the execution."""
+    row = "{0},{0},O,30,{0},A,0.1,1,30,0.0,100.0,pair,3\n"
+    f = tmp_path / "pool.csv"
+    f.write_text("header\n" + row.format(0) + row.format(2))
+
+    with pytest.raises(ValueError, match="Unexpected pair ID 2"):
+        read_characterization(str(f))
 
 def test_read_char_descriptions(pool_file):
     """Tests if the description (pair vs altruist) is normalized."""

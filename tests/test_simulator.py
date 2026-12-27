@@ -265,3 +265,37 @@ def test_solver_error_handling(simulation_env, capsys):
         # instance_number is 100, len(cycles) is 0
         expected_error = "100 0"
         assert content == expected_error
+
+@pytest.mark.parametrize("compatibility, departure, expected_status", [
+    ("1", "30.5", "TIMEOUT"),
+    ("2", "30.5", "HALF_COMPATIBLE_LEFT"),
+    ("3", "30.5", "COMPATIBLE_LEFT"),
+    ("1", "30.01", "TIMEOUT"),
+    ("1", "30.99", "TIMEOUT"),
+    ("1", "31", "TIMEOUT"),
+])
+def test_departure_between_match_runs(simulation_env, compatibility, departure, expected_status):
+    """
+    A pair that leaves between two match runs (after day 30 and before day 31, with t=30)
+    must leave the pool in epoch 2 and never appear as UNMATCHED_END.
+    """
+    header = open(simulation_env["char_path"]).readline()
+    row = f"0,0,A,30,0,O,0.0,-1,30,0,{departure},pair,{compatibility}\n"
+    simulation_env["char_path"].write_text(header + row)
+    simulation_env["graph_path"].write_text("1, 0\n")
+
+    simulator(
+        1, str(simulation_env["char_path"]), str(simulation_env["graph_path"]),
+        30, 3, 3, lambda *args: ([0, 0, 0, 0, 0, 0], []),
+        str(simulation_env["results_file"]), str(simulation_env["matched_file"]),
+        str(simulation_env["history_file"]), str(simulation_env["error_file"]),
+        1, "pytest_between_runs"
+    )
+
+    with open(simulation_env["history_file"]) as f:
+        rows = list(csv.DictReader(f))
+
+    assert len(rows) == 1, "The pair should be logged exactly once."
+    assert rows[0]["Status"] == expected_status
+    assert rows[0]["Epoch"] == "2", "The pair should leave before the match run of epoch 2."
+    assert float(rows[0]["Departure"]) == float(departure), "The real departure day should be logged."

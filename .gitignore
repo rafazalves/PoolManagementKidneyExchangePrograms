@@ -3,12 +3,10 @@ __pycache__/
 *.py[codz]
 *$py.class
 
-# Simulation Data
-results/
-
-# Analysis Output Files
-processed_results/
-plot_results/
+# Simulation data and results
+/results*/
+/processed_results*/
+/plot_results*/
 
 # C extensions
 *.so

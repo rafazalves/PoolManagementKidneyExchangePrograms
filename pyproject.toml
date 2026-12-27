@@ -4,24 +4,19 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kep"
-version = "1.0.0"
-description = "Simulation and optimization models for Kidney Exchange Programs (KEPs)"
+version = "0.1.0"
+description = "Simulation and optimization models for the Kidney Exchange Program (KEP)"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
 
 authors = [
     { name = "Rafael Alves" }
 ]
 
 keywords = [
-    "Kidney Exchange Programs",
-    "Integer Linear Programming",
-    "Optimization",
-    "Simulation",
-    "Prioritization Strategies",
-    "Immunosuppression",
-    "Healthcare Equity"
+    "kidney exchange program",
+    "optimization",
+    "graph theory"
 ]
 
 classifiers = [
@@ -35,7 +30,8 @@ dependencies = [
     "gurobipy",
     "pandas",
     "matplotlib",
-    "seaborn"
+    "seaborn",
+    "scipy"
 ]
 
 [project.optional-dependencies]

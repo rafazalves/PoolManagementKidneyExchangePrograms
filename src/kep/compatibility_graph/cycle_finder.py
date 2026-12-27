@@ -3,8 +3,10 @@ from kep.constants import *
 
 class CycleFinder(object):
 
-	def __init__(self, graph, characterization):
+	def __init__(self, graph, characterization, enforce_temporal_overlap=False):
 		self.graph = graph
+		self.characterization = characterization
+		self.enforce_temporal_overlap = enforce_temporal_overlap
 		self.cycles = []
 		self.chains = []
 		self.max_depth = -1
@@ -28,6 +30,18 @@ class CycleFinder(object):
 			self.altruistic_nodes.sort()
 			self.cycle_nodes.sort()
 
+	def is_temporally_valid(self, nodes_list):
+		"""
+		Verifies if all pairs/NDDs in the cycle or chain coexist simultaneously in the pool:
+		max(arrival) <= min(departure).
+		"""
+		if not self.enforce_temporal_overlap:
+			return True
+
+		latest_arr = max(self.characterization[u][COL_PAIR_ARRIVAL] for u in nodes_list)
+		earliest_dep = min(self.characterization[u][COL_PAIR_DEPARTURE] for u in nodes_list)
+		return latest_arr <= earliest_dep
+
 	def find_cycles(self, max_cycle):
 		"""
 		Initiates a depth-first search to discover all cycles in the graph 
@@ -50,7 +64,8 @@ class CycleFinder(object):
 				if u < self.root:
 					continue
 				if u == self.root:
-					self.cycles.append(list(self.stack))
+					if self.is_temporally_valid(self.stack):
+						self.cycles.append(list(self.stack))
 				elif not self.visited[u] and u not in self.altruistic_set:
 					self.visited[u] = True
 					self.find_cycles_step(u)
@@ -70,7 +85,8 @@ class CycleFinder(object):
 
 			for i in self.graph.adjList[u]:
 				if i == self.root:
-					self.cycles.append(list(self.stack))
+					if self.is_temporally_valid(self.stack):
+						self.cycles.append(list(self.stack))
 				elif i > self.root and not self.visited[i] and i not in self.altruistic_set:
 					self.visited[i] = True
 					self.find_cycles_step(i)
@@ -111,7 +127,8 @@ class CycleFinder(object):
 		self.stack.append(u)
 		self.depth += 1
 
-		self.chains.append(list(self.stack))
+		if self.is_temporally_valid(self.stack):
+			self.chains.append(list(self.stack))
 
 		if self.depth < self.max_depth:
 			for i in self.graph.adjList[u]:

@@ -40,29 +40,33 @@ def simulator(simulyears, characterization_path, graph_path, t, max_cycle, max_c
             epoch += 1
             timeout_count = 0 # Count of timeouts in this epoch
             compatible_left = 0 # Count of compatible pairs left unmatched in this epoch
+            half_compat_count = 0 # Count of half-compatible pairs left unmatched in this epoch
 
             if LOG:
                 print (f"Starting iteration {epoch}")
 
             temp_start = time.time()
 
-            # 1. Process timeouts (pairs that have departed before the beginning of this epoch)
+            # --- 1. Process timeouts (pairs that have departed before the beginning of this epoch) ---
             for node in times:
                 if node not in removed_nodes:
                     departure = times[node][1]
-                    if start_time <= departure < end_time:
+                    if departure < end_time:
                         # Retrieve pair data directly using the real ID
                         pair_data = characterization[node]
 
                         if(pair_data[COL_PAIR_COMPATIBILITY] == 3):
                             log_pair_history(node, departure, "COMPATIBLE_LEFT", times, characterization, f_hist, epoch)
                             compatible_left += 1
+                        elif(pair_data[COL_PAIR_COMPATIBILITY] == 2):
+                            log_pair_history(node, departure, "HALF_COMPATIBLE_LEFT", times, characterization, f_hist, epoch)
+                            half_compat_count += 1
                         else:
                             log_pair_history(node, departure, "TIMEOUT", times, characterization, f_hist, epoch)
                             timeout_count += 1
                         removed_nodes.add(node)
 
-            # 2. Get nodes and arcs for current epoch (arrival <= end_time <= departure)
+            # --- 2. Get nodes and arcs for current epoch (arrival <= end_time <= departure) ---
             epoch_nodes = [node for node in times if times[node][0] <= end_time <= times[node][1] and node not in removed_nodes]
             epoch_arcs = [arc for arc in A if arc[0] in epoch_nodes and arc[1] in epoch_nodes]
 
@@ -91,6 +95,7 @@ def simulator(simulyears, characterization_path, graph_path, t, max_cycle, max_c
             data = {}
             data["characterization"] = temp_charact
             data["epoch"] = epoch
+            data["instance"] = instance_number
             data["tbm"] = t
             data["simulyears"] = simulyears
 
@@ -137,7 +142,7 @@ def simulator(simulyears, characterization_path, graph_path, t, max_cycle, max_c
             if LOG:
                 print (f"Solver done in {solver_duration:.2f} s")
 
-            # 3. Process matched pairs
+            # --- 3. Process matched pairs ---
             mpairs = [el for c in cycles for el in c]
             matched_encoded_indices = set(mpairs)
 
@@ -180,7 +185,7 @@ def simulator(simulyears, characterization_path, graph_path, t, max_cycle, max_c
             if transplant_count > 0:
                 avg_wait_time = sum_wait_time / transplant_count
 
-            # 4 & 5. Process Unmatched: Immuno-Transplants and Timeouts
+            # --- 4 & 5. Process Unmatched: Immuno-Transplants and Timeouts ---
             immuno_count = 0
             for node in epoch_nodes:
                 if node not in removed_nodes:
@@ -223,22 +228,25 @@ def simulator(simulyears, characterization_path, graph_path, t, max_cycle, max_c
                             if LOG:
                                 print(f"Node {node} (Half-Compat) unmatched -> doing Immunosuppression transplant.")
 
-                        elif times[node][1] == end_time:
+                        elif times[node][1] <= end_time:
                             log_pair_history(node, end_time, "TIMEOUT", times, characterization, f_hist, epoch)
                             timeout_count += 1
                             removed_nodes.add(node)
 
                     # Check for Timeout
-                    elif times[node][1] == end_time:
+                    elif times[node][1] <= end_time:
                         if(pair_data[COL_PAIR_COMPATIBILITY] == 3):
                             log_pair_history(node, end_time, "COMPATIBLE_LEFT", times, characterization, f_hist, epoch)
                             compatible_left += 1
+                        elif(pair_data[COL_PAIR_COMPATIBILITY] == 2):
+                            log_pair_history(node, end_time, "HALF_COMPATIBLE_LEFT", times, characterization, f_hist, epoch)
+                            half_compat_count += 1
                         else:
                             log_pair_history(node, end_time, "TIMEOUT", times, characterization, f_hist, epoch)
                             timeout_count += 1
                         removed_nodes.add(node)
 
-            # 6. Write Results
+            # --- 6. Write Results ---
             start_time = end_time + 1
             end_time = start_time + t - 1
 
@@ -251,6 +259,7 @@ def simulator(simulyears, characterization_path, graph_path, t, max_cycle, max_c
             out_res.append(immuno_count)
             out_res.append(timeout_count)
             out_res.append(compatible_left)
+            out_res.append(half_compat_count)
             out_res.append(round(avg_wait_time, 2))
             out_res.append(solver_duration)
 
@@ -267,7 +276,7 @@ def simulator(simulyears, characterization_path, graph_path, t, max_cycle, max_c
                 print (f"{timeout_count} Timeouts")
                 print (f"Iteration {epoch} done in {iter_total:.2f} s\n")
 
-        # 7. Process Remaining Pairs (Unmatched at End of Simulation)
+        # --- 7. Process Remaining Pairs (Unmatched at End of Simulation) ---
         remaining_count = 0
 
         for node in times:
@@ -276,6 +285,8 @@ def simulator(simulyears, characterization_path, graph_path, t, max_cycle, max_c
                 # The Departure time is the end of the simulation
                 log_pair_history(node, simul_max_time, "UNMATCHED_END", times, characterization, f_hist, epoch)
                 remaining_count += 1
+                if LOG:
+                    print(f"Node {node} remained unmatched")
 
         if LOG:
             print(f"{remaining_count} pairs that remained in the pool at end of simulation")

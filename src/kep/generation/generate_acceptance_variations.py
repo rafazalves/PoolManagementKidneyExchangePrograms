@@ -5,8 +5,8 @@ import pandas as pd
 
 from kep.constants import *
 
-INPUT_DIR = f"./data/{SIMULATION_YEARS}_year_simulation/100_percentage/"
-OUTPUT_BASE_DIR = f"./data/{SIMULATION_YEARS}_year_simulation/"
+INPUT_DIR = f"./data/100_percentage/"
+OUTPUT_BASE_DIR = f"./data/"
 PERCENTAGES = [0, 0.25, 0.50, 0.75]
 NUM_FILES =  NUMBER_OF_INSTANCES # Number of files to process (pool_1 to pool_100)
 
@@ -48,6 +48,11 @@ def process_pools():
         # Set seed for reproducibility per file
         np.random.seed(42 + i)
 
+        # Draw U ~ Uniform(0, 1), fixed for each half-compatible patient.
+        # This couples the scenarios: the same patient keeps the same latent willingness across all acceptance percentages.
+        if n_targets > 0:
+            u_vals = np.random.uniform(0.0001, 0.9999, size=n_targets)
+
         # Generate the 4 variations for this specific file
         for pct in PERCENTAGES:
             df_var = df_original.copy()
@@ -57,7 +62,9 @@ def process_pools():
                     # If probability is 0%, they never accept. Set to -1
                     df_var.loc[mask, 'COL_PATIENT_ACCEPT_IMSUP'] = -1
                 else:
-                    waiting_times = np.random.geometric(p=pct, size=n_targets) - 1
+                    # Closed-form inversion of the geometric distribution: floor(ln(1 - U) / ln(1 - p))
+                    # Monotonicity guaranteed: waiting_time(75%) <= waiting_time(50%) <= waiting_time(25%)
+                    waiting_times = np.floor(np.log(1.0 - u_vals) / np.log(1.0 - pct)).astype(int)
                     df_var.loc[mask, 'COL_PATIENT_ACCEPT_IMSUP'] = waiting_times
 
             # Save to the folder

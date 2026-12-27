@@ -138,9 +138,23 @@ def test_create_global_compatibility_coefs():
     # Check Comp=3
     # Cycle 0: Node 0(3) -> 1
     # Chain 0: Node 3(3) -> 1
-    assert lexcoefs[3] == [1, 1], "Comp=3 should count all nodes with this score (including altruists if they have score)."
+    assert lexcoefs[3] == [1, 1], "Comp=3 should count the pairs with this score."
 
     # Check Comp=2
     # Cycle 0: Node 1(2) -> 1
     # Chain 0: Nobody -> 0
     assert lexcoefs[2] == [1, 0]
+
+def test_create_global_compatibility_coefs_ignores_altruist():
+    """
+    The solver gives score 0 to both compatible pairs and altruists.
+    Only the pairs can count for that level.
+    """
+    cycles = [[1, 2]]
+    chains = [[0, 1], [0, 1, 2]]
+    comp_pairs = [0, 0, 0]
+    char = create_dummy_char(3, altruists_indices=[0])
+
+    lexcoefs = create_global_compatibility_coefs(0, cycles, chains, comp_pairs, char)
+
+    assert lexcoefs[0] == [2, 1, 2], "The altruist should not be counted in the chains."

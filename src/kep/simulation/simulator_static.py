@@ -25,20 +25,34 @@ def simulator_static(simulyears, characterization_path, graph_path, max_cycle, m
         f_hist.write("PairID,Arrival,Departure,WaitTime,Status,MatchType,MatchGroup,Epoch,BloodPatient,BloodDonor,PRA,Compatibility,Description\n")
 
         iter_start = time.time()
-
         temp_start = time.time()
 
-        # Get all nodes and arcs in the input files
-        epoch_nodes = list(times.keys())
+        # Get all nodes and arcs in the input files to filter them based on the possible time overlap
+        epoch_nodes = [node for node in times if times[node][0] <= simul_max_time]
         epoch_nodes.sort()
-
         epoch_nodes_set = set(epoch_nodes)
-        epoch_arcs = [arc for arc in A if arc[0] in epoch_nodes_set and arc[1] in epoch_nodes_set]
+
+        # Filter arcs to ensure temporal overlap
+        # Two pairs can only exchange kidneys if they coexist in the pool at some point in time
+        epoch_arcs = []
+        for arc in A:
+            orig, dest = arc[0], arc[1]
+            if orig in epoch_nodes_set and dest in epoch_nodes_set:
+                arr_orig, dep_orig = times[orig][0], times[orig][1]
+                arr_dest, dep_dest = times[dest][0], times[dest][1]
+
+                # Only consider the period until the end of the simulation horizon
+                dep_orig_effective = min(dep_orig, simul_max_time)
+                dep_dest_effective = min(dep_dest, simul_max_time)
+
+                # Temporal overlap: the later arrival must occur BEFORE the earlier departure
+                if max(arr_orig, arr_dest) <= min(dep_orig_effective, dep_dest_effective):
+                    epoch_arcs.append(arc)
 
         nnodes = len(epoch_nodes)
 
         if LOG:
-            print(f"Pool size: {nnodes} pairs")
+            print(f"Pool size: {nnodes} pairs | Arcs with temporal overlap: {len(epoch_arcs)}")
 
         main_params = [instance_number, "STATIC", max_cycle, max_chain, simulation_name, epoch, nnodes]
 
@@ -64,6 +78,8 @@ def simulator_static(simulyears, characterization_path, graph_path, max_cycle, m
         data = {}
         data["characterization"] = temp_charact
         data["epoch"] = epoch
+        data["instance"] = instance_number
+        data["is_static"] = True
 
         # Build graph for solver
         itV = range(c)
@@ -141,8 +157,9 @@ def simulator_static(simulyears, characterization_path, graph_path, max_cycle, m
                 log_pair_history(real_id, simul_max_time, "MATCHED", times, characterization, f_hist, epoch, match_type, group_id)
                 removed_nodes.add(real_id)
 
-        # Process Immuno-Transplants and Unmatched
+        # Process Unmatched: Immuno-Transplants and Unmatched
         immuno_count = 0
+        half_compat_left_count = 0
         compatible_left_count = 0
         remaining_count = 0
         for node in epoch_nodes:
@@ -152,6 +169,9 @@ def simulator_static(simulyears, characterization_path, graph_path, max_cycle, m
                 if pair_data[COL_PAIR_COMPATIBILITY] == 2 and pair_data[COL_PATIENT_ACCEPT_IMSUP] > -1:
                     log_pair_history(node, simul_max_time, "IMMUNO", times, characterization, f_hist, epoch)
                     immuno_count += 1
+                elif pair_data[COL_PAIR_COMPATIBILITY] == 2: # Half-compatible left without match
+                    log_pair_history(node, simul_max_time, "HALF_COMPATIBLE_LEFT", times, characterization, f_hist, epoch)
+                    half_compat_left_count += 1
                 elif pair_data[COL_PAIR_COMPATIBILITY] == 3: # Fully compatible left without match
                     log_pair_history(node, simul_max_time, "COMPATIBLE_LEFT", times, characterization, f_hist, epoch)
                     compatible_left_count += 1
@@ -170,6 +190,7 @@ def simulator_static(simulyears, characterization_path, graph_path, max_cycle, m
         out_res.append(immuno_count)
         out_res.append(0) # Timeout count (since static, always 0)
         out_res.append(compatible_left_count)
+        out_res.append(half_compat_left_count)
         out_res.append(0.0) # Avg wait time (since static, always 0.0)
         out_res.append(solver_duration)
 

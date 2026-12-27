@@ -81,11 +81,19 @@ def test_abo_compatibility_logic(donor_blood, patient_blood, receiver_type, expe
     assert p_receiver.is_abo_compatible_with(p_donor) is expected
 
 def test_hla_self_compatibility_check():
+    """
+    Covers the lines:
+    if self.pair_id == other_pair.pair_id: return self.self_hla_compatible
+    Comparing a pair with itself should return the self_hla_compatible attribute.
+    """
     pair = PatientDonorPair(0)
     
+    # Case 1: Force self-compatibility to True
     pair.self_hla_compatible = True
+    # Pass 'pair' as an argument to itself
     assert pair.is_hla_compatible_with(pair) is True
 
+    # Case 2: Force self-compatibility to False
     pair.self_hla_compatible = False
     assert pair.is_hla_compatible_with(pair) is False
 
@@ -158,7 +166,7 @@ def test_is_compatible_with_method():
     """Test the general 'is_compatible_with' logic for Pairs and Altruists."""
     p1 = PatientDonorPair(0) # Par Dador
     p2 = PatientDonorPair(1) # Par Recetor
-    p3 = PatientDonorPair(2) # Altruísta Recetor (impossível)
+    p3 = PatientDonorPair(2) # Altruist as recipient (impossible)
     
     p1.description, p2.description = 'pair', 'pair'
     p3.description = 'altruist'
@@ -175,27 +183,38 @@ def test_is_compatible_with_method():
     # Covers the line: return (other != 'altruist' and abo_comp and hla_comp)
     p_alt_donor = PatientDonorPair(3, description='altruist')
 
-    # 1 Altruist -> Altruist (Fails the 1st condition: other_pair.description != 'altruist')
+    # 3.1 Altruist -> Altruist (Fails the 1st condition: other_pair.description != 'altruist')
     assert p_alt_donor.is_compatible_with(p3) is False, "Altruist cannot donate to another Altruist."
+
+    # The age filter only applies to compatible recipients, so make p2 incompatible here
+    p2.self_compatibility = 1
 
     # Prepare p2 (Pair Receiver) with Mocks to test the rest of the 'AND'
     p2.is_abo_compatible_with = MagicMock()
     p2.is_hla_compatible_with = MagicMock()
 
-    # 2 Altruist -> Pair (ABO Failure)
+    # 3.2 Altruist -> Pair (ABO Failure)
     p2.is_abo_compatible_with.return_value = False
     p2.is_hla_compatible_with.return_value = True
     assert p_alt_donor.is_compatible_with(p2) is False, "Altruist -> Pair fails if ABO incompatible."
 
-    # 3 Altruist -> Pair (HLA Failure)
+    # 3.3 Altruist -> Pair (HLA Failure)
     p2.is_abo_compatible_with.return_value = True
     p2.is_hla_compatible_with.return_value = False
     assert p_alt_donor.is_compatible_with(p2) is False, "Altruist -> Pair fails if HLA incompatible."
 
-    # 4 Altruist -> Pair (Total Success)
+    # 3.4 Altruist -> Pair (Total Success)
     p2.is_abo_compatible_with.return_value = True
     p2.is_hla_compatible_with.return_value = True
     assert p_alt_donor.is_compatible_with(p2) is True, "Altruist -> Pair works if ABO+HLA compatible."
+
+    # 3.5 Compatible recipient: the external donor must be strictly younger
+    p2.self_compatibility = 3
+    p2.donor_age = 50
+    p_alt_donor.donor_age = 49
+    assert p_alt_donor.is_compatible_with(p2) is True, "A younger donor should be accepted."
+    p_alt_donor.donor_age = 50
+    assert p_alt_donor.is_compatible_with(p2) is False, "A donor of the same age should be rejected."
 
 def test_self_compatibility_logic_detailed():
     """
@@ -248,7 +267,7 @@ def test_self_compatibility_logic_detailed():
 
 def test_departure_time_logic():
     """Verify that departure times are shorter for compatible pairs and longer for incompatible ones."""
-    # Compatible (p=0.1)
+    # Compatible (p=0.0115)
     p_comp = PatientDonorPair(0)
     p_comp.description = 'pair'
     p_comp.self_compatibility = 3
@@ -259,9 +278,9 @@ def test_departure_time_logic():
     p_incomp.self_compatibility = 1
     
     # Mock numpy geometric to return fixed value based on input probability
-    # If p=0.1 (fast), geometric returns low value. If p=0.001 (slow), high value.
+    # If p=0.0115 (fast), geometric returns low value. If p=0.001 (slow), high value.
     with patch('numpy.random.geometric') as mock_geo:
-        mock_geo.side_effect = lambda p: 10 if p == 0.1 else 1000
+        mock_geo.side_effect = lambda p: 10 if p == 0.0115 else 1000
         
         t_comp = p_comp.calculate_departure_time()
         t_incomp = p_incomp.calculate_departure_time()
@@ -279,34 +298,26 @@ def test_generate_pairs_reproducibility():
     assert pairs_run_1[0].donor_blood == pairs_run_2[0].donor_blood
 
 def test_compatibility_matrix_correctness():
-    """Verify that the compatibility matrix is built correctly based on the is_compatible_with method."""
+    """The matrix should reflect the compatibilities exactly."""
+    # Create 3 pairs manually
     p1 = MagicMock(spec=PatientDonorPair)
     p2 = MagicMock(spec=PatientDonorPair)
     p3 = MagicMock(spec=PatientDonorPair)
     
-    # Configuration:
-    # P1 -> donates to P2
-    # P2 -> donates to P1 (direct exchange)
-    # P3 -> nobody
+    # P1 donates to P2, P2 donates to P1 (direct swap), P3 donates to no one
     
     pairs = [p1, p2, p3]
     
-    # side_effect -> (self=p1 e other=p2) -> True
-    def side_effect(other):
-        sender = None
-        return False 
-
-    # Mock expected results
-    # P1 is compatible with P2
+    # P1 is compatible with P2, but not with P3
     p1.is_compatible_with.side_effect = lambda x: x == p2
-    # P2 is compatible with P1
+    # P2 is compatible with P1, but not with P3
     p2.is_compatible_with.side_effect = lambda x: x == p1
     # P3 is not compatible with anyone
     p3.is_compatible_with.return_value = False
 
     matrix = build_compatibility_matrix(pairs)
     
-    # Matrix should reflect:
+    # The matrix should be:
     #    P1 P2 P3
     # P1  0  1  0
     # P2  1  0  0

@@ -87,7 +87,7 @@ def test_process_pools_file_not_found():
          patch('kep.generation.generate_acceptance_variations.NUM_FILES', 1), \
          patch('builtins.print') as mock_print:
 
-        mock_exists.return_value = False
+        mock_exists.return_value = False # File does not exist
 
         gen_av.process_pools()
 

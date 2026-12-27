@@ -73,18 +73,20 @@ def optimize_lexicographic_global(cycles, chains, cf_constraints, lexcoefs):
 
         model.optimize()
 
+        if model.status == GRB.INFEASIBLE:
+            raise RuntimeError(f"Infeasible at lex level {lvl}")
+
         if model.status != GRB.OPTIMAL:
             num_unsolved += 1
-            if model.status == GRB.INFEASIBLE:
-                raise RuntimeError(f"Infeasible at lex level {lvl}")
-            continue
+            if model.SolCount == 0:
+                continue
 
-        # Save the result of this level to constrain the next levels
-        opt_val = model.objVal
+        # Save the best value found at this level to constrain the next levels
+        opt_val = round(model.objVal)
         lex_values[lvl] = opt_val
 
         model.addConstr(
-            gp.quicksum(coef[i] * x[i] for i in range(nvars)) == opt_val,
+            gp.quicksum(coef[i] * x[i] for i in range(nvars)) >= opt_val,
             name=f"fix_lex_{lvl}"
         )
 
@@ -108,13 +110,14 @@ def solver(digraph, data, max_cycle, max_chain, state):
         print ("max_chain:", max_chain)
 
     characterization = data["characterization"]
+    is_static = data.get("is_static", False)
 
     # Calculate waiting periods and compatibility scores for each pair
     waitperiods_pairs = [0 for _ in digraph.verts]
 
     for i in digraph.verts:
         # 1. Calculate the base Waiting Period
-        base_score = ((data["epoch"] - 1) - int(characterization[i][COL_PAIR_ARRIVAL] / (data["tbm"] + 1)))
+        base_score = ((data["epoch"] - 1) - int(characterization[i][COL_PAIR_ARRIVAL] / (data["tbm"])))
 
         # 2. Add compatibility hierarchy bonus (Compatibility 1 = Incompatible, 2 = Half, 3 = Compatible)
         if characterization[i][COL_PAIR_COMPATIBILITY] == 1:
@@ -126,7 +129,7 @@ def solver(digraph, data, max_cycle, max_chain, state):
 
 
     # Cycle and chain generation
-    C = CycleFinder(digraph, characterization)
+    C = CycleFinder(digraph, characterization, enforce_temporal_overlap=is_static)
 
     if LOG:
         print ("Generating cycles...")
@@ -197,11 +200,14 @@ def solver(digraph, data, max_cycle, max_chain, state):
     for lvl, val in optimal_wt_profile.items():
         coef = lexcoefs[lvl]
         model.addConstr(
-            gp.quicksum(coef[i] * x[i] for i in range(len(x))) == val,
+            gp.quicksum(coef[i] * x[i] for i in range(len(x))) >= val,
             name=f"lex_fix_{lvl}"
         )
 
     model.optimize()
+
+    if model.status != GRB.OPTIMAL:
+        NumUnsolvedProbs += 1
 
     finalsol = [v.X for v in x]
 

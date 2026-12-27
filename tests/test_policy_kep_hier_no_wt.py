@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 import gurobipy as gp
 import pytest
 
-import kep.policies.policy_kep_hier_no_wt as policy_hier_no_wt
+import kep.policies.policy_kep_hier_no_wt as solver_no_wt
 from kep.compatibility_graph import Digraph
 
 
@@ -30,7 +30,7 @@ def test_priority_compatibility_no_wt(load_kep_data):
     digraph, data = load_kep_data("pool1_test_solver.csv", "arc1_test_solver.txt")
 
     # Execute the solver
-    outputlist, selected_structures = policy_hier_no_wt.solver(digraph, data, max_cycle=3, max_chain=3, state=None)
+    outputlist, selected_structures = solver_no_wt.solver(digraph, data, max_cycle=3, max_chain=3, state=None)
 
     print(f"\n[DEBUG] Selected structures: {selected_structures}")
 
@@ -77,7 +77,7 @@ def test_priority_incompatible_vs_half(load_kep_data):
     digraph, data = load_kep_data("pool2_test_solver.csv", "arc2_test_solver.txt")
 
     # Execute the solver
-    outputlist, selected_structures = policy_hier_no_wt.solver(digraph, data, max_cycle=3, max_chain=3, state=None)
+    outputlist, selected_structures = solver_no_wt.solver(digraph, data, max_cycle=3, max_chain=3, state=None)
 
     print(f"\n[DEBUG] Selected structures: {selected_structures}")
 
@@ -112,7 +112,7 @@ def test_solver_empty_graph():
 
     data = {}
 
-    results, structures = policy_hier_no_wt.solver(g, data, 2, 2, {})
+    results, structures = solver_no_wt.solver(g, data, 2, 2, {})
 
     # Should return zeros and empty list
     assert results == [0, 0, 0, 0, 0, 0], "Expected all zero results for empty graph."
@@ -137,8 +137,8 @@ def test_logs_and_reverse_execution(load_kep_data, monkeypatch, capsys):
     digraph, data = load_kep_data("pool2_test_solver.csv", "arc2_test_solver.txt")
 
     # Make LOG True and REVERSE 1
-    monkeypatch.setattr(policy_hier_no_wt, "LOG", True)
-    monkeypatch.setattr(policy_hier_no_wt, "REVERSE", 1)
+    monkeypatch.setattr(solver_no_wt, "LOG", True)
+    monkeypatch.setattr(solver_no_wt, "REVERSE", 1)
 
     with patch("kep.policies.policy_kep_hier_no_wt.gp.Model") as MockModel:
         mock_instance = configure_mock_gurobi(MockModel)
@@ -159,7 +159,7 @@ def test_logs_and_reverse_execution(load_kep_data, monkeypatch, capsys):
         mock_instance.addVar.side_effect = side_effect_add_var
         mock_instance.addVars.return_value = {i: MagicMock(X=0.0) for i in range(100)}
 
-        policy_hier_no_wt.solver(digraph, data, max_cycle=3, max_chain=3, state=None)
+        solver_no_wt.solver(digraph, data, max_cycle=3, max_chain=3, state=None)
 
 
     captured = capsys.readouterr()
@@ -184,7 +184,7 @@ def test_gurobi_infeasible(load_kep_data, monkeypatch, capsys):
         mock_instance.addVars.return_value = MagicMock()
 
         with pytest.raises(RuntimeError, match="Infeasible at lex level"):
-            policy_hier_no_wt.solver(digraph, data, max_cycle=3, max_chain=3, state=None)
+            solver_no_wt.solver(digraph, data, max_cycle=3, max_chain=3, state=None)
 
 def test_gurobi_timelimit(load_kep_data):
     """
@@ -196,6 +196,7 @@ def test_gurobi_timelimit(load_kep_data):
     with patch("kep.policies.policy_kep_hier_no_wt.gp.Model") as MockModel:
         mock_instance = MockModel.return_value
         mock_instance.status = gp.GRB.TIME_LIMIT
+        mock_instance.SolCount = 0
 
         # Mock addVars so that accessing x[i].X does not fail
         mock_variable = MagicMock()
@@ -203,9 +204,52 @@ def test_gurobi_timelimit(load_kep_data):
         mock_variable.VarName = "c_0"
         mock_instance.addVar.return_value = mock_variable
 
-        outputlist, selected_structures = policy_hier_no_wt.solver(digraph, data, max_cycle=3, max_chain=3, state=None)
+        outputlist, selected_structures = solver_no_wt.solver(digraph, data, max_cycle=3, max_chain=3, state=None)
 
         assert outputlist[3] > 0, "Should have counted unsolved problems due to TIME_LIMIT."
 
         # The code should continue execution and return a valid list
         assert len(outputlist) == 6, "The outputlist should have exactly 6 elements."
+
+def test_tie_breaking_is_reproducible(build_kep):
+    """
+    Altruist 0 can donate to any of 8 equal pairs. The same epoch must always give the same choice,
+    but the choice should still vary between epochs.
+    """
+    nodes = [(4, 0.0)] + [(1, 0.0)] * 8
+    adj_list = [list(range(1, 9))] + [[] for _ in range(8)]
+
+    def choose(epoch):
+        digraph, data = build_kep(nodes, adj_list, epoch=epoch)
+        return tuple(solver_no_wt.solver(digraph, data, 3, 3, {})[1][0])
+
+    assert len({choose(1) for _ in range(10)}) == 1, "The same epoch should always give the same result."
+    assert len({choose(epoch) for epoch in range(1, 21)}) > 1, "Ties should not always favor the same pair."
+
+def test_time_limit_keeps_priority(build_kep, time_limited_model, monkeypatch):
+    """
+    If the first level (Incompatible) stops at the time limit with a feasible solution,
+    the next levels cannot reduce the value found.
+
+    - Cycle A: 0 <-> 1 (2 incompatible pairs)
+    - Cycle B: 0 -> 2 -> 3 -> 0 (1 incompatible and 2 half-compatible pairs)
+    """
+    digraph, data = build_kep([(1, 0.0), (1, 0.0), (2, 0.0), (2, 0.0)], [[1, 2], [0], [3], [0]])
+    monkeypatch.setattr(solver_no_wt.gp, "Model", time_limited_model(limited_call=1))
+
+    outputlist, selected = solver_no_wt.solver(digraph, data, 3, 3, {})
+
+    assert [set(c) for c in selected] == [{0, 1}], "The incompatible pairs should keep their priority."
+    assert outputlist[2] == 2, "Should have matched 2 incompatible pairs."
+    assert outputlist[3] == 1, "The unsolved level should be counted."
+
+def test_time_limit_in_final_stage_is_counted(build_kep, time_limited_model, monkeypatch):
+    """
+    With a single class there is 1 lexicographic level, so the 2nd optimization is the final tie-breaker.
+    """
+    digraph, data = build_kep([(1, 0.0), (1, 0.0)], [[1], [0]])
+    monkeypatch.setattr(solver_no_wt.gp, "Model", time_limited_model(limited_call=2))
+
+    outputlist, _ = solver_no_wt.solver(digraph, data, 3, 3, {})
+
+    assert outputlist[3] == 1, "The unsolved final stage should be counted."

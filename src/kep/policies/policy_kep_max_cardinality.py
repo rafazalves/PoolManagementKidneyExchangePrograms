@@ -48,9 +48,10 @@ def solver(digraph, data, max_cycle, max_chain, state):
         print ("max_chain:", max_chain)
 
     characterization = data["characterization"]
+    is_static = data.get("is_static", False)
 
     # Cycle and chain generation
-    C = CycleFinder(digraph, characterization)
+    C = CycleFinder(digraph, characterization, enforce_temporal_overlap=is_static)
 
     if LOG:
         print ("Generating cycles...")

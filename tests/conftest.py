@@ -1,5 +1,6 @@
 import os
 
+import gurobipy as gp
 import pytest
 
 from kep.compatibility_graph import digraph
@@ -67,3 +68,48 @@ def load_kep_data():
         return G, data
 
     return _loader
+
+@pytest.fixture
+def build_kep():
+    """
+    Returns a FUNCTION that builds a small graph and its data directly in the test.
+    nodes: list of (compatibility, arrival), where compatibility 4 = altruist.
+    """
+    def _builder(nodes, adj_list, epoch=1, tbm=90):
+        G = digraph.Digraph()
+        G.nv = len(nodes)
+        G.verts = list(range(len(nodes)))
+        G.adjList = adj_list
+
+        characterization = {}
+        for i, (compatibility, arrival) in enumerate(nodes):
+            description = "altruist" if compatibility == 4 else "pair"
+            characterization[i] = [i, i, "A", 30, i, "A", 0.0, -1, 30, arrival, 99999.0, description, compatibility]
+
+        return G, {"characterization": characterization, "epoch": epoch, "tbm": tbm}
+
+    return _builder
+
+@pytest.fixture
+def time_limited_model():
+    """
+    Returns a FUNCTION that creates a real Gurobi model class whose n-th optimization
+    (counting all models) reports TIME_LIMIT, although a feasible solution is available.
+    """
+    def _factory(limited_call):
+        calls = {"n": 0}
+
+        class TimeLimitedModel(gp.Model):
+            def optimize(self, *args):
+                super().optimize(*args)
+                calls["n"] += 1
+
+            @property
+            def status(self):
+                if calls["n"] == limited_call:
+                    return gp.GRB.TIME_LIMIT
+                return self.getAttr("Status")
+
+        return TimeLimitedModel
+
+    return _factory

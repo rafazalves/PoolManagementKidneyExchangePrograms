@@ -149,3 +149,32 @@ def test_self_loop_cycle():
 
     assert [0] in cf.cycles, "Should detect self-loop (cycle of size 1)"
     assert len(cf.cycles) == 1, "Should find exactly 1 cycle (the self-loop)"
+
+def test_temporal_overlap():
+    """
+    With enforce_temporal_overlap=True, all nodes of a cycle or chain must be in the pool at the same time.
+    """
+    def node(i, arrival, departure, description):
+        return {COL_DONOR_ID: i, COL_PAIR_ARRIVAL: arrival, COL_PAIR_DEPARTURE: departure, COL_PAIR_DESCRIPTION: description}
+
+    characterization = {
+        0: node(0, 0, 100, "altruist"),
+        1: node(1, 90, 200, "pair"),
+        2: node(2, 150, 300, "pair"),   # Coexists with 1, but not with altruist 0
+        3: node(3, 250, 400, "pair"),   # Coexists with 2, but not with 1
+    }
+    g = Digraph()
+    g.nv = 4
+    g.adjList = [[1], [2, 3], [1], [1]]
+
+    free = CycleFinder(g, characterization)
+    free.find_cycles(3)
+    free.find_chains(3)
+    assert free.cycles == [[1, 2], [1, 3]]
+    assert free.chains == [[0, 1], [0, 1, 2], [0, 1, 3]]
+
+    strict = CycleFinder(g, characterization, enforce_temporal_overlap=True)
+    strict.find_cycles(3)
+    strict.find_chains(3)
+    assert strict.cycles == [[1, 2]], "Cycle [1, 3] should be removed."
+    assert strict.chains == [[0, 1]], "Chains [0, 1, 2] and [0, 1, 3] should be removed."

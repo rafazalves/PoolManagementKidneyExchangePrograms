@@ -163,13 +163,16 @@ class PatientDonorPair:
         """
         Returns True if this pair's donor can donate to the other pair's patient.
         """
-        # Altruists can only donate
-        if self.description == 'altruist':
-            # other must have a patient
-            return (other_pair.description != 'altruist' and other_pair.is_abo_compatible_with(self) and other_pair.is_hla_compatible_with(self))
+        # Altruists can only donate if other has a patient
+        if self.description == 'altruist' and other_pair.description == 'altruist':
+            return False
 
         # Altruists cannot receive
         if other_pair.description == 'altruist':
+            return False
+
+        # Age filter: if the recipient is compatible, the external donor must be younger
+        if other_pair.self_compatibility == 3 and self.donor_age >= other_pair.donor_age:
             return False
 
         return (other_pair.is_abo_compatible_with(self) and other_pair.is_hla_compatible_with(self))
@@ -178,10 +181,11 @@ class PatientDonorPair:
         """Calculate departure time based on pair type and probability of departure"""
         if self.description == 'altruist':
             p_departure = 0.01
-        elif self.self_compatibility == 3:  # Compatible
-            p_departure = 0.1
-        else:
-            # Incompatible (1) e Half-Compatible (2)
+        elif self.self_compatibility == 3:  # Compatible (UK Data)
+            p_departure = 0.0115
+        elif self.self_compatibility == 2:  # Half-Compatible (STEP Data)
+            p_departure = 0.0067
+        else:                               # Incompatible (1)
             p_departure = 0.001
 
         # We add 89 days to ensure minimum stay of 90 days (1 matching period)
@@ -231,7 +235,7 @@ def generate_arrival_times(maxtime, rate):
 
     return arrival_times
 
-def generate_pairs(simul_years=12, pair_rate=1/3.6, alt_rate=1/75.0, seed=None):
+def generate_pairs(simul_years=24, pair_rate=1/3.6, alt_rate=1/75.0, seed=None):
     """
     Generate patient-donor pairs with exponential arrival times.
     
@@ -243,6 +247,7 @@ def generate_pairs(simul_years=12, pair_rate=1/3.6, alt_rate=1/75.0, seed=None):
     """
     if seed is not None:
         random.seed(seed)
+        np.random.seed(seed)
 
     # Convert years to days (360 days per year (1 year = 12 months x 30 days))
     simul_time = simul_years * 360
@@ -277,7 +282,6 @@ def generate_pairs(simul_years=12, pair_rate=1/3.6, alt_rate=1/75.0, seed=None):
         pair_id += 1
 
     return pairs
-
 
 def build_compatibility_matrix(pairs):
     """Build compatibility matrix for a list of pairs"""
@@ -343,7 +347,6 @@ def save_compatibility_matrix(pairs, filepath):
 
     print(f"Compatibility matrix saved to '{filepath}' successfully.")
 
-
 def run_generation():
     """
     Main function to run the data generation process.
@@ -360,8 +363,8 @@ def run_generation():
 
     # Create output directory path
     base_folder = "data"
-    sub_folder_pool = f"{simul_years}_year_simulation/100_percentage/"
-    sub_folder_arcs = f"{simul_years}_year_simulation/"
+    sub_folder_pool = "100_percentage"
+    sub_folder_arcs = ""
     output_directory_pool = os.path.join(base_folder, sub_folder_pool)
     output_directory_arcs = os.path.join(base_folder, sub_folder_arcs)
 

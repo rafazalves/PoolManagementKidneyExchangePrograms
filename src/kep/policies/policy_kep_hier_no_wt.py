@@ -12,6 +12,9 @@ NUM_THREADS = 1
 MAX_TIME = 900
 MIP_GAP = 0.0
 
+# Base seed for the random tie-breaking noise
+TIE_BREAK_SEED = 42
+
 # Reverse graph flag (if digraph is in reverse order then 1 otherwise 0)
 REVERSE = 0
 
@@ -75,18 +78,20 @@ def optimize_lexicographic_global(cycles, chains, cf_constraints, lexcoefs):
 
         model.optimize()
 
+        if model.status == GRB.INFEASIBLE:
+            raise RuntimeError(f"Infeasible at lex level {lvl}")
+
         if model.status != GRB.OPTIMAL:
             num_unsolved += 1
-            if model.status == GRB.INFEASIBLE:
-                raise RuntimeError(f"Infeasible at lex level {lvl}")
-            continue
+            if model.SolCount == 0:
+                continue
 
-        # Save the result of this level to constrain the next levels
-        opt_val = model.objVal
+        # Save the best value found at this level to constrain the next levels
+        opt_val = round(model.objVal)
         lex_values[lvl] = opt_val
 
         model.addConstr(
-            gp.quicksum(coef[i] * x[i] for i in range(nvars)) == opt_val,
+            gp.quicksum(coef[i] * x[i] for i in range(nvars)) >= opt_val,
             name=f"fix_lex_{lvl}"
         )
 
@@ -110,6 +115,7 @@ def solver(digraph, data, max_cycle, max_chain, state):
         print ("max_chain:", max_chain)
 
     characterization = data["characterization"]
+    is_static = data.get("is_static", False)
 
     # Calculate Compatibility scores for each pair
     compatibility_pairs = [0 for _ in digraph.verts]
@@ -128,7 +134,7 @@ def solver(digraph, data, max_cycle, max_chain, state):
 
 
     # Cycle and chain generation
-    C = CycleFinder(digraph, characterization)
+    C = CycleFinder(digraph, characterization, enforce_temporal_overlap=is_static)
 
     if LOG:
         print ("Generating cycles...")
@@ -164,8 +170,8 @@ def solver(digraph, data, max_cycle, max_chain, state):
 
     x = []
 
-    # Initialize Random Seed for this run
-    random.seed()
+    # Fixed seed per instance and match run, so that results are reproducible
+    rng = random.Random(f"{TIE_BREAK_SEED}-{data.get('instance', 0)}-{data['epoch']}")
 
     # Cycle variables
     for i, cycle in enumerate(cycles):
@@ -181,7 +187,7 @@ def solver(digraph, data, max_cycle, max_chain, state):
 
         # Add small random noise to weight to ensure different solutions in case of ties
         # This breaks ties between identical cycles without overriding the Bonuses (0.0001)
-        weight += random.uniform(0, 0.0001)
+        weight += rng.uniform(0, 0.0001)
 
         if LOG:
             print(f"[DEBUG] Cycle {i}: Final Weight={weight:.6f}")
@@ -201,7 +207,7 @@ def solver(digraph, data, max_cycle, max_chain, state):
                 weight += HALFCOMPATIBLE_BONUS
 
         # Add small random noise to weight to ensure different solutions in case of ties (same as cycles)
-        weight += random.uniform(0, 0.0001)
+        weight += rng.uniform(0, 0.0001)
 
         if LOG:
             print(f"[DEBUG] Chain {i}: Final Weight={weight:.6f}")
@@ -215,11 +221,14 @@ def solver(digraph, data, max_cycle, max_chain, state):
     for lvl, val in optimal_compatibility_profile.items():
         coef = lexcoefs[lvl]
         model.addConstr(
-            gp.quicksum(coef[i] * x[i] for i in range(len(x))) == val,
+            gp.quicksum(coef[i] * x[i] for i in range(len(x))) >= val,
             name=f"lex_fix_{lvl}"
         )
 
     model.optimize()
+
+    if model.status != GRB.OPTIMAL:
+        NumUnsolvedProbs += 1
 
     finalsol = [v.X for v in x]
 

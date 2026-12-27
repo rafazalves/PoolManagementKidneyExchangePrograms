@@ -18,9 +18,11 @@ def read_characterization(path):
                 continue
             # Ensure row has enough columns (at least up to index 12)
             if len(row) < 13:
-                print(f"Warning: Skipping malformed row: {row}")
-                continue
+                raise ValueError(f"Malformed row in {path}: {row}")
             update_row(row)
+            # Pairs are accessed by position, so IDs must be 0, 1, 2, ...
+            if row[COL_PAIR_ID] != len(charact):
+                raise ValueError(f"Unexpected pair ID {row[COL_PAIR_ID]} in {path}: expected {len(charact)}")
             charact.append(row)
 
     return charact

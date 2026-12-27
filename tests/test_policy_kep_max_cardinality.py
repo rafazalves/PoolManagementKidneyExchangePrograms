@@ -2,7 +2,7 @@ from unittest.mock import MagicMock, patch
 
 import gurobipy as gp
 
-import kep.policies.policy_kep_max_cardinality as policy_max_cardinality
+import kep.policies.policy_kep_max_cardinality as solver_normal
 from kep.compatibility_graph import Digraph
 
 
@@ -29,7 +29,7 @@ def test_priority_no_compatibility_no_wt(load_kep_data):
     digraph, data = load_kep_data("pool3_test_solver.csv", "arc3_test_solver.txt")
 
     # Execute the solver
-    outputlist, selected_structures = policy_max_cardinality.solver(digraph, data, max_cycle=3, max_chain=3, state=None)
+    outputlist, selected_structures = solver_normal.solver(digraph, data, max_cycle=3, max_chain=3, state=None)
 
     print(f"\n[DEBUG] Selected structures: {selected_structures}")
 
@@ -75,7 +75,7 @@ def test_priority_incompatible_vs_half(load_kep_data):
     digraph, data = load_kep_data("pool4_test_solver.csv", "arc4_test_solver.txt")
 
     # Execute the solver
-    outputlist, selected_structures = policy_max_cardinality.solver(digraph, data, max_cycle=4, max_chain=3, state=None)
+    outputlist, selected_structures = solver_normal.solver(digraph, data, max_cycle=4, max_chain=3, state=None)
 
     print(f"\n[DEBUG] Selected structures: {selected_structures}")
 
@@ -110,7 +110,7 @@ def test_solver_empty_graph():
 
     data = {}
 
-    results, structures = policy_max_cardinality.solver(g, data, 2, 2, {})
+    results, structures = solver_normal.solver(g, data, 2, 2, {})
 
     # Should return zeros and empty list
     assert results == [0, 0, 0, 0, 0, 0], "Expected all zero results for empty graph."
@@ -135,8 +135,8 @@ def test_logs_and_reverse_execution(load_kep_data, monkeypatch, capsys):
     digraph, data = load_kep_data("pool2_test_solver.csv", "arc2_test_solver.txt")
 
     # Make LOG True and REVERSE 1
-    monkeypatch.setattr(policy_max_cardinality, "LOG", True)
-    monkeypatch.setattr(policy_max_cardinality, "REVERSE", 1)
+    monkeypatch.setattr(solver_normal, "LOG", True)
+    monkeypatch.setattr(solver_normal, "REVERSE", 1)
 
     with patch("kep.policies.policy_kep_max_cardinality.gp.Model") as MockModel:
         mock_instance = configure_mock_gurobi(MockModel)
@@ -157,7 +157,7 @@ def test_logs_and_reverse_execution(load_kep_data, monkeypatch, capsys):
         mock_instance.addVar.side_effect = side_effect_add_var
         mock_instance.addVars.return_value = {i: MagicMock(X=0.0) for i in range(100)}
 
-        policy_max_cardinality.solver(digraph, data, max_cycle=3, max_chain=3, state=None)
+        solver_normal.solver(digraph, data, max_cycle=3, max_chain=3, state=None)
 
     captured = capsys.readouterr()
 
@@ -183,7 +183,7 @@ def test_gurobi_infeasible(load_kep_data, monkeypatch, capsys):
         mock_var.X = 0.0
         mock_instance.addVar.return_value = mock_var
 
-        policy_max_cardinality.solver(digraph, data, max_cycle=3, max_chain=3, state=None)
+        solver_normal.solver(digraph, data, max_cycle=3, max_chain=3, state=None)
 
     captured = capsys.readouterr()
 
